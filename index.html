@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>短影音腳本生成器（Netlify 前端）</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    .mono { white-space: pre-wrap; line-height: 1.6; }
+    .text-muted-12 { color:#6b7280; font-size:12px; }
+  </style>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body class="bg-light">
+
+<nav class="navbar navbar-light bg-white border-bottom sticky-top">
+  <div class="container">
+    <span class="navbar-brand mb-0 h4">短影音腳本生成器</span>
+    <span id="who" class="text-muted small"></span>
+  </div>
+</nav>
+
+<div class="container my-4">
+
+  <!-- 登入 -->
+  <div id="loginBox" class="card shadow-sm mx-auto" style="max-width:640px;">
+    <div class="card-body text-center">
+      <h5 class="card-title mb-3">請先登入 Google 帳號</h5>
+      <p class="text-muted">登入後系統會在你的雲端硬碟建立一份「個人專屬試算表」，資料與他人完全隔離。</p>
+      <div id="gbtn"></div>
+      <div class="text-muted-12 mt-3">此頁面部署於 Netlify</div>
+    </div>
+  </div>
+
+  <!-- 主畫面 -->
+  <div id="app" class="d-none">
+
+    <!-- Card 1：輸入與操作 -->
+    <div class="card shadow-sm mb-3">
+      <div class="card-body">
+        <div class="mb-3">
+          <label class="form-label">自訂主題（可留空）</label>
+          <input id="topic" class="form-control" placeholder="例如：年終縮水、房貸壓力、物價上漲、被AI取代的焦慮…">
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label">參考短影音連結（選填，逗號分隔）</label>
+          <input id="refs" class="form-control" placeholder="貼 Reels / TikTok / 小紅書 / YouTube Shorts 連結，可嘗試抓該頁 hashtag">
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label d-block mb-2">選擇平台（可複選）</label>
+
+          <input type="checkbox" class="btn-check" id="p_reels" autocomplete="off" checked>
+          <label class="btn btn-outline-primary btn-sm me-2 mb-2" for="p_reels">Reels</label>
+
+          <input type="checkbox" class="btn-check" id="p_tiktok" autocomplete="off">
+          <label class="btn btn-outline-primary btn-sm me-2 mb-2" for="p_tiktok">TikTok</label>
+
+          <input type="checkbox" class="btn-check" id="p_xhs" autocomplete="off">
+          <label class="btn btn-outline-primary btn-sm me-2 mb-2" for="p_xhs">小紅書</label>
+
+          <input type="checkbox" class="btn-check" id="p_shorts" autocomplete="off">
+          <label class="btn btn-outline-primary btn-sm me-2 mb-2" for="p_shorts">Shorts</label>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label">腳本長度</label>
+          <select id="len" class="form-select form-select-sm">
+            <option value="standard" selected>標準（12–18 句）</option>
+            <option value="long">故事長版（18–22 句）</option>
+            <option value="short">短版（8–10 句）</option>
+          </select>
+          <div class="form-text">套用於 1A / 1B / 2A / 2B / 3A / 3B 六種稿。</div>
+        </div>
+
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <button class="btn btn-dark" id="go" onclick="gen()">生成三風格 × A/B</button>
+          <button class="btn btn-outline-danger" onclick="clearUI()">清除</button>
+          <small id="hint" class="text-muted">生成中約 10–30 秒</small>
+          <button class="btn btn-link ms-auto" onclick="openHistory()">歷史紀錄</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card 2：生成結果 -->
+    <div id="resultsCard" class="card shadow-sm mb-5">
+      <div class="card-header bg-white">
+        <strong>生成結果</strong>
+      </div>
+      <div class="card-body" id="out">
+        <div class="text-muted">尚未生成內容</div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Modal：歷史紀錄 -->
+  <div class="modal fade" id="historyModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable modal-lg">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h6 class="modal-title">歷史紀錄</h6>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="關閉"></button>
+        </div>
+        <div class="modal-body">
+          <div id="historyList">載入中…</div>
+        </div>
+        <div class="modal-footer">
+          <nav aria-label="history pagination" class="w-100">
+            <ul class="pagination justify-content-center mb-0" id="histPager"></ul>
+          </nav>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+  // ======= TODO(你要填) =======
+  const GOOGLE_CLIENT_ID = '307504934653-elp8u839l0pm7js6ia9h31ikf2996i3j.apps.googleusercontent.com';
+  const GAS_API_BASE     = 'https://script.google.com/macros/s/AKfycbx13pkoVWF9hngJv35amFSKlM9Zsg19YUcLBQq3M2WlTv5hjdQakzi35K37mg6B4VLcHQ/exec?api=1';
+
+  // ======= Google 登入 =======
+  let ID_TOKEN = null;
+  window.onload = () => {
+    if (!/\.apps\.googleusercontent\.com$/.test(GOOGLE_CLIENT_ID)) {
+      alert('GOOGLE_CLIENT_ID 尚未填入或格式不對'); return;
+    }
+    google.accounts.id.initialize({
+      client_id: GOOGLE_CLIENT_ID,
+      auto_select: false,
+      callback: handleCredential
+    });
+    google.accounts.id.renderButton(
+      document.getElementById('gbtn'),
+      { theme: 'outline', size: 'large', type: 'standard', text: 'signin_with', shape: 'rectangular' }
+    );
+  };
+
+  function handleCredential(resp) {
+    if (!resp || !resp.credential) return;
+    ID_TOKEN = resp.credential;
+    // 呼叫後端 API：register
+    apiGet('register', { id_token: ID_TOKEN }).then(r => {
+      if (!r.ok) throw new Error(r.error || '登入失敗');
+      const prof = r.data;
+      if (prof.blocked) {
+        document.body.innerHTML = '<div class="container my-5"><div class="alert alert-danger">此帳號已被停用，請聯繫管理者。</div></div>';
+        return;
+      }
+      document.getElementById('loginBox').classList.add('d-none');
+      document.getElementById('app').classList.remove('d-none');
+      document.getElementById('who').innerText = prof.email ? ('已登入：' + prof.email) : ('已登入：' + prof.displayName);
+      // 載最近一次
+      apiGet('latest', { id_token: ID_TOKEN }).then(x => { if (x.ok && x.data) render(x.data); });
+    }).catch(err => {
+      alert('登入失敗：' + err.message);
+    });
+  }
+
+  // ======= JSONP 工具（避免 CORS/Preflight） =======
+  function apiGet(action, params) {
+    return new Promise((resolve, reject) => {
+      const cbName = 'cb_' + Math.random().toString(36).slice(2);
+      window[cbName] = (data) => {
+        try { resolve(data); } finally {
+          delete window[cbName];
+          s.remove();
+        }
+      };
+      const q = new URLSearchParams({ action, callback: cbName, ...(params||{}) });
+      const s = document.createElement('script');
+      s.src = GAS_API_BASE + '&' + q.toString();
+      s.onerror = () => { delete window[cbName]; s.remove(); reject(new Error('連線失敗')); };
+      document.body.appendChild(s);
+    });
+  }
+
+  // ======= UI =======
+  function getPlatforms(){
+    const arr = [];
+    if (document.getElementById('p_reels').checked)  arr.push('Reels');
+    if (document.getElementById('p_tiktok').checked) arr.push('TikTok');
+    if (document.getElementById('p_xhs').checked)    arr.push('小紅書');
+    if (document.getElementById('p_shorts').checked) arr.push('Shorts');
+    return arr.length ? arr : ['Reels','TikTok','小紅書','Shorts'];
+  }
+  function clip(t){
+    navigator.clipboard.writeText(t).then(()=>{
+      const toast = document.createElement('div');
+      toast.className = 'position-fixed bottom-0 start-50 translate-middle-x mb-3 px-3 py-2 bg-dark text-white rounded-3 shadow';
+      toast.style.zIndex = 1080;
+      toast.innerText = '已複製到剪貼簿';
+      document.body.appendChild(toast);
+      setTimeout(()=>toast.remove(), 1200);
+    });
+  }
+  function subCard(title, text, mono=false){
+    const id = Math.random().toString(36).slice(2);
+    return `
+      <div class="card mb-3">
+        <div class="card-header bg-white d-flex align-items-center">
+          <strong>${title}</strong>
+          <button class="btn btn-sm btn-link ms-auto" onclick="clip(document.getElementById('${id}').innerText)">複製</button>
+        </div>
+        <div class="card-body ${mono?'mono':''}" id="${id}">${(text||'').replace(/[&<>]/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[m]))}</div>
+      </div>`;
+  }
+  function render(res){
+    const hint = document.getElementById('hint');
+    const lenMap = { short: '短版', standard: '標準', long: '故事長版' };
+    hint.innerText = `日期：${res.date} ${res.time}｜長度：${lenMap[res.lengthMode]||'標準'}｜平台：${(res.platforms||[]).join(' / ')}｜CTA：${res.keyword}｜Hashtags：${res.hashtags.length}`;
+    const blocks = [];
+    blocks.push(subCard('主題', res.topic, true));
+    blocks.push(subCard('短影音說明文', res.post, true));
+    blocks.push(subCard('建議 Hashtag（單行可直接貼）', (res.hashtags||[]).join(' '), true));
+    blocks.push(subCard('影片腳本 1A（口語｜數字爆點）', res.scripts?.['1A']));
+    blocks.push(subCard('影片腳本 1B（口語｜反常識）', res.scripts?.['1B']));
+    blocks.push(subCard('影片腳本 2A（故事｜數字爆點）', res.scripts?.['2A']));
+    blocks.push(subCard('影片腳本 2B（故事｜反常識）', res.scripts?.['2B']));
+    blocks.push(subCard('影片腳本 3A（行動｜數字爆點）', res.scripts?.['3A']));
+    blocks.push(subCard('影片腳本 3B（行動｜反常識）', res.scripts?.['3B']));
+    document.getElementById('out').innerHTML = blocks.join('');
+  }
+
+  function gen(){
+    if (!ID_TOKEN) { alert('請先登入'); return; }
+    const topic = document.getElementById('topic').value.trim();
+    const refs  = document.getElementById('refs').value.trim();
+    const platforms = getPlatforms().join(',');
+    const lengthMode = document.getElementById('len').value;
+
+    const btn = document.getElementById('go');
+    const hint = document.getElementById('hint');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>生成中…';
+    hint.innerText = '生成中…約 10–30 秒';
+
+    apiGet('generate', { id_token: ID_TOKEN, topic, refs, platforms, length: lengthMode })
+      .then(r => {
+        btn.disabled = false; btn.innerHTML = '生成三風格 × A/B';
+        if (!r.ok) throw new Error(r.error || '生成失敗');
+        render(r.data);
+      })
+      .catch(err => {
+        btn.disabled = false; btn.innerHTML = '生成三風格 × A/B';
+        const msg = String(err.message||err);
+        hint.innerText = '錯誤：' + msg;
+        alert('錯誤：' + msg);
+      });
+  }
+
+  // 歷史
+  function openHistory(){
+    const el = document.getElementById('historyModal');
+    const modal = new bootstrap.Modal(el);
+    loadHistoryPage(1);
+    modal.show();
+  }
+  function loadHistoryPage(page){
+    const listBox = document.getElementById('historyList');
+    listBox.innerHTML = '載入中…';
+    apiGet('history', { id_token: ID_TOKEN, page: String(page||1), pageSize: '5' })
+      .then(r=>{
+        if (!r.ok) throw new Error(r.error||'載入失敗');
+        const res = r.data;
+        window._histState = { page: res.page, total: res.totalPages };
+        if (!res.items || !res.items.length) {
+          listBox.innerHTML = '<div class="text-muted">尚無紀錄</div>';
+          renderPager(); return;
+        }
+        listBox.innerHTML = `<div class="list-group">${res.items.map(h => histItem(h)).join('')}</div>`;
+        renderPager();
+      }).catch(err=>{
+        listBox.innerHTML = '<div class="text-danger">載入失敗：'+(err && err.message || err)+'</div>';
+      });
+  }
+  function histItem(h){
+    const id = encodeURIComponent((h.id||'').replace(' ','T'));
+    const title = `${h.date} ${h.time}｜${(h.platforms||[]).join('/')}`;
+    const tags = (h.hashtags||[]).slice(0,6).join(' ');
+    const refs = (h.refs||[]).slice(0,2).join(', ');
+    return `
+      <div class="list-group-item">
+        <div class="d-flex w-100 align-items-start">
+          <div class="me-auto">
+            <div class="fw-semibold">${title}</div>
+            <div class="mt-1">${h.topic||''}</div>
+            ${refs ? `<div class="mt-1 text-muted-12">參考：${refs}</div>` : ''}
+            ${tags ? `<div class="mt-1 text-muted-12">${tags}</div>` : ''}
+          </div>
+          <button class="btn btn-sm btn-outline-secondary" onclick="loadHistory('${id}')">載入</button>
+        </div>
+      </div>`;
+  }
+  function renderPager(){
+    const pager = document.getElementById('histPager');
+    const p = (window._histState?.page)||1, tp = (window._histState?.total)||1;
+    const prevDisabled = p<=1 ? ' disabled' : '';
+    const nextDisabled = p>=tp ? ' disabled' : '';
+    pager.innerHTML = `
+      <li class="page-item${prevDisabled}">
+        <a class="page-link" href="#" onclick="event.preventDefault(); if(${p}>1) loadHistoryPage(${p}-1)">上一頁</a>
+      </li>
+      <li class="page-item disabled"><span class="page-link">第 ${p} / ${tp} 頁</span></li>
+      <li class="page-item${nextDisabled}">
+        <a class="page-link" href="#" onclick="event.preventDefault(); if(${p}<${tp}) loadHistoryPage(${p}+1)">下一頁</a>
+      </li>`;
+  }
+  function loadHistory(id){
+    const realId = decodeURIComponent(id).replace('T',' ');
+    apiGet('snapshot', { id_token: ID_TOKEN, id: realId })
+      .then(r=>{
+        if (r.ok && r.data) {
+          render(r.data);
+          const modalEl = document.getElementById('historyModal');
+          bootstrap.Modal.getInstance(modalEl)?.hide();
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+          alert('找不到該筆歷史');
+        }
+      });
+  }
+
+  function clearUI(){
+    document.getElementById('out').innerHTML = '<div class="text-muted">已清除畫面（雲端備份未刪除）</div>';
+  }
+</script>
+</body>
+</html>
